@@ -1,11 +1,43 @@
+"""原生 Python RAG 请求编排层。
+
+``NativeRAGChain`` 连接 UI 与底层组件，负责一次请求的生命周期：生成
+trace_id、将带历史的问题改写为独立问题、调用 QueryRouter 选择检索开关、
+调用 Retriever 获取带 provenance 的候选、构造带 ``[Source N]`` 的 Prompt，
+最后通过 Ollama 或在线 GLM 流式生成回答。
+
+该模块不负责建立索引，也不直接实现 BM25/RRF；检索细节位于
+``retriever.py``，配置位于 ``config.py``。``last_trace`` 和
+``last_documents`` 供 UI 展示最近一次请求的信息。
+"""
 import ollama
+import uuid
 from retriever import AdvancedRetriever
+from query_router import QueryRouter
 from config import *
 from logger import logger
 
 class NativeRAGChain:
     def __init__(self):
+        # Initialize once so each request does not reload the Cross-Encoder.
         self.retriever = AdvancedRetriever()
+        self.last_documents = []
+        self.router = QueryRouter(enabled=ADAPTIVE_ROUTER_ENABLED)
+        self.last_trace = {}
+
+    @staticmethod
+    def _format_retrieval_context(documents):
+        # Source labels are derived from Retriever provenance, never from LLM output.
+        blocks = []
+        for index, document in enumerate(documents, 1):
+            provenance = [f"filename: {document.filename or 'unknown'}"]
+            if document.page:
+                provenance.append(f"page: {document.page}")
+            if document.section:
+                provenance.append(f"section: {document.section}")
+            provenance.append(f"document_id: {document.document_id}")
+            provenance.append(f"chunk_id: {document.chunk_id}")
+            blocks.append(f"[Source {index}]\n" + "\n".join(provenance) + f"\ncontent:\n{document.content}")
+        return "\n\n".join(blocks)
         
     def _contextualize_question(self, question: str, chat_history: list) -> str:
         """
@@ -57,15 +89,39 @@ class NativeRAGChain:
             )
             return response['message']['content'].strip()
         
-    def stream_answer(self, question: str, chat_history: list):
+    def stream_answer(self, question: str, chat_history: list, metadata_filter=None):
         """
         供前端调用的核心方法：执行 RAG 流水线并 yield 返回流
         """
         # 1. 独立化查询（如果存在历史）
+        # A trace ID connects rewrite, routing, retrieval and generation logs.
+        trace_id = uuid.uuid4().hex
         standalone_question = self._contextualize_question(question, chat_history)
+        route = self.router.route(standalone_question, metadata_filter, trace_id=trace_id)
+        self.last_trace = {
+            "trace_id": trace_id,
+            "query": question,
+            "standalone_question": standalone_question,
+            "router": {
+                "route": route.route,
+                "reason": route.reason,
+                "metadata_filter": route.metadata_filter,
+                "pipeline_options": route.pipeline_options,
+            },
+        }
+        logger.info(f"trace_id={trace_id} adaptive retrieval route={route.route}")
 
         # 2. 从向量库检索相关上下文
-        context = self.retriever.retrieve_context(standalone_question)
+        # Router options control the ablation path without duplicating Retriever code.
+        candidates = self.retriever.retrieve_ranked_candidates(
+            standalone_question,
+            **route.pipeline_options,
+            top_k=RRF_CANDIDATE_COUNT,
+            metadata_filter=route.metadata_filter,
+        )
+        output_k = RERANK_TOP_K if route.pipeline_options.get("use_reranker") else RRF_CANDIDATE_COUNT
+        self.last_documents = candidates[:output_k]
+        context = self._format_retrieval_context(self.last_documents)
         
         # 记录查找到的上下文
         logger.info("\n" + "="*50)
@@ -88,7 +144,10 @@ class NativeRAGChain:
 {context}"""
         
         # 构造最终流式请求的 messages
-        messages = [{"role": "system", "content": qa_system_prompt}]
+        messages = [
+            {"role": "system", "content": qa_system_prompt},
+            {"role": "system", "content": "Use only the supplied context. Never invent or alter filenames, pages, document IDs, or source citations."},
+        ]
         for role, msg in chat_history:
             ollama_role = "user" if role == "human" else "assistant"
             messages.append({"role": ollama_role, "content": msg})

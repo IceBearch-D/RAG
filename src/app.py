@@ -1,4 +1,16 @@
+"""Streamlit 用户界面入口。
+
+主要职责：
+1. 提供聊天页面，收集用户问题和对话历史；
+2. 调用 :class:`chain.NativeRAGChain` 执行改写、路由、检索和生成；
+3. 展示模型回答、trace_id 以及来自 Retriever 的真实 Sources；
+4. 提供文件上传、增量入库和文件删除界面。
+
+本文件只负责界面编排，不实现 BM25、RRF 或 LLM 业务逻辑。运行方式：
+``streamlit run src/app.py``。
+"""
 import os
+import json
 os.environ['TRANSFORMERS_VERBOSITY']='error'
 os.environ['TOKENIZERS_PARALLELISM']='false'
 import streamlit as st
@@ -14,8 +26,21 @@ st.set_page_config(page_title="大模型实习生学习系统", layout="wide")
 
 # ================= 左侧导航栏 =================
 with st.sidebar:
+    metadata_filter_text = st.text_input(
+        "Metadata Filter JSON（可选）",
+        placeholder='{"filename": "security_audit_2024.pdf"}'
+    )
     st.title("👨‍🚀 导航栏")
     page = st.radio("选择模块", ["1. 💬 聊天模块", "2. 📄 文件管理"])
+
+metadata_filter = None
+if metadata_filter_text.strip():
+    try:
+        metadata_filter = json.loads(metadata_filter_text)
+        if not isinstance(metadata_filter, dict):
+            raise ValueError("filter 必须是 JSON object")
+    except (json.JSONDecodeError, ValueError) as error:
+        st.sidebar.warning(f"Metadata Filter 无效，已忽略: {error}")
 
 # 初始化后端 Chain
 @st.cache_resource
@@ -76,7 +101,7 @@ if page == "1. 💬 聊天模块":
             # Generator 形式提取流式回答内容
             import re
             import time
-            for chunk in rag_chain.stream_answer(user_input, chat_history):
+            for chunk in rag_chain.stream_answer(user_input, chat_history, metadata_filter=metadata_filter):
                 full_response += chunk
                 
                 think_match_closed = re.search(r'<think>(.*?)</think>', full_response, re.DOTALL | re.IGNORECASE)
@@ -104,6 +129,23 @@ if page == "1. 💬 聊天模块":
                 answer_content_final = full_response
                  
             final_answer_placeholder.markdown(answer_content_final)
+            if rag_chain.last_trace:
+                trace = rag_chain.last_trace
+                st.caption(f"trace_id={trace['trace_id']} · route={trace['router']['route']}")
+
+            # 来源列表完全来自 Retriever 的结构化输出，不从 LLM 回复中解析或猜测。
+            if rag_chain.last_documents:
+                st.markdown("### Sources")
+                for index, document in enumerate(rag_chain.last_documents, 1):
+                    source_name = document.filename or document.document_id or "unknown"
+                    details = []
+                    if document.page:
+                        details.append(f"Page {document.page}")
+                    if document.section:
+                        details.append(f"Section {document.section}")
+                    if not details:
+                        details.append(f"Chunk {document.chunk_id}")
+                    st.markdown(f"[{index}] {source_name} · {' · '.join(details)}")
             
         st.session_state.messages.append({"role": "assistant", "content": full_response})
 

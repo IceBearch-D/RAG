@@ -1,3 +1,10 @@
+"""示例知识抓取脚本。
+
+该脚本使用 ``requests`` 请求指定网站的几个栏目，用 BeautifulSoup 提取
+页面文本，并将结果保存到项目文档目录，作为 RAG 入库的示例数据来源。
+它属于可选的数据准备工具，不参与在线问答、索引查询或评测流程；运行时
+会访问外部网站，应注意网络失败、站点 robots 规则和内容版权。
+"""
 import os
 import re
 import requests
@@ -5,6 +12,7 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
 def scrape_all_sections():
+    """Fetch configured sections and save their merged text as UTF-8."""
     # 四个模块的入口网页及对应模块名
     sections = [
         {"name": "Agent", "url": "https://xiaolinnote.com/ai/agent/agent_info.html"},
