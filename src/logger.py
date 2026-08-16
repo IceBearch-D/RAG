@@ -1,6 +1,11 @@
-"""
-日志管理模块
-根据 config.LOG 设置，决定是否输出日志到文件和控制台
+"""统一日志管理模块。
+
+根据 ``config.LOG``、``LOG_LEVEL`` 和 ``LOG_DIR`` 配置 Logger，同时输出
+人类可读的控制台日志和按时间命名的本地日志文件。核心模块通过这里的
+共享 ``logger`` 记录召回数量、RRF 排名、Router 决策、Trace ID 和异常。
+
+日志目录属于运行产物，默认被 ``.gitignore`` 忽略；日志中不应写入 API
+Key 等敏感信息，也不应无上限打印全文内容。
 """
 
 import logging

@@ -1,4 +1,4 @@
-import os
+﻿import os
 
 app_content = """import os
 os.environ['TRANSFORMERS_VERBOSITY']='error'
@@ -161,3 +161,8 @@ elif page == "2. 📄 文件管理":
 
 with open("e:/document/PycharmProjects/RAG/src/app.py", "w", encoding="utf-8") as f:
     f.write(app_content)
+"""备用 Streamlit 应用脚本模板。
+
+该文件保存一份与主应用相近的界面代码，主要用于改写版应用原型；正常
+启动项目时使用 ``src/app.py``。它不是 Retriever、索引或评测的实现入口。
+"""

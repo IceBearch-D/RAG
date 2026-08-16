@@ -1,0 +1,10 @@
+[
+  {
+    "question": "请填写测试问题",
+    "ground_truth": "可选：用于生成层评测的标准答案",
+    "relevant_doc_ids": ["人工填写真实 parent doc_id"],
+    "relevant_chunk_ids": ["人工填写真实 child chunk_id"],
+    "source_doc": "文档文件名",
+    "annotation_note": "至少填写 relevant_doc_ids 或 relevant_chunk_ids；不要使用 Retriever 返回结果自动生成标签"
+  }
+]
